@@ -15,7 +15,7 @@ Set your monthly allowance and daily limit, log what you spend, and see exactly 
 ![Expo](https://img.shields.io/badge/Expo-SDK%2054-000020?logo=expo&logoColor=white)
 ![React Native](https://img.shields.io/badge/React%20Native-0.81-61DAFB?logo=react&logoColor=black)
 ![TypeScript](https://img.shields.io/badge/TypeScript-5-3178C6?logo=typescript&logoColor=white)
-![Supabase](https://img.shields.io/badge/Supabase-Postgres%20%7C%20Auth%20%7C%20RLS-3FCF8E?logo=supabase&logoColor=white)
+![Offline](https://img.shields.io/badge/Storage-On--device-3FCF8E?logo=sqlite&logoColor=white)
 ![NativeWind](https://img.shields.io/badge/NativeWind-Tailwind%204-06B6D4?logo=tailwindcss&logoColor=white)
 ![License](https://img.shields.io/badge/License-MIT-FFD600)
 
@@ -45,11 +45,10 @@ Android 7+, 108 MB. Nggak butuh Expo Go.
 | Technology | What it does here |
 | --- | --- |
 | [Expo](https://expo.dev) SDK 54 | React Native app framework, native builds, and over-the-air updates. |
-| [Expo Router](https://docs.expo.dev/router/introduction/) | File-based navigation with typed routes and route groups for auth vs app. |
+| [Expo Router](https://docs.expo.dev/router/introduction/) | File-based navigation with typed routes. |
 | [React Native](https://reactnative.dev) 0.81 + [TypeScript](https://www.typescriptlang.org) 5 | Build the interface and keep app code typed end to end. |
-| [Supabase](https://supabase.com) | PostgreSQL database, email auth, and Row Level Security so each user only sees their own rows. |
+| [AsyncStorage](https://react-native-async-storage.github.io/async-storage/) | On-device storage. No account, no server; data never leaves the phone. |
 | [NativeWind](https://www.nativewind.dev) + [Tailwind CSS](https://tailwindcss.com) 4 | Utility styling shared across native and web, with the neo-brutalist design tokens. |
-| [TanStack Query](https://tanstack.com/query) | Server state, cache invalidation, and offline persistence of the last known data. |
 | [react-native-svg](https://github.com/software-mansion/react-native-svg) | Draws the category bar chart on the insights screen. |
 | [lucide-react-native](https://lucide.dev) | Icon set, wired into NativeWind through `cssInterop`. |
 | [EAS Build & Update](https://docs.expo.dev/eas/) | Produces the standalone Android APK and ships code-only changes without a reinstall. |
@@ -67,7 +66,6 @@ Android 7+, 108 MB. Nggak butuh Expo Go.
 ### Prerequisites
 
 - Node.js 20 or newer
-- A free [Supabase](https://supabase.com) project
 - [Expo Go](https://expo.dev/go) for quick runs, or an Android device for the APK
 
 ### 1. Install
@@ -78,42 +76,15 @@ cd finku/mobile
 npm install
 ```
 
-### 2. Set up the database
-
-In your Supabase project, open **SQL Editor** and run the combined setup script:
-
-```
-supabase/_combined_cloud_setup.sql
-```
-
-It creates all four tables, indexes, and the Row Level Security policies. If you prefer migrations one at a time, run the files in `supabase/migrations/` in filename order instead.
-
-Then turn **off** email confirmation under **Authentication → Sign In / Providers → User Signups**, so new accounts can log in right away.
-
-### 3. Add your keys
-
-```bash
-cp .env.example .env
-```
-
-Fill in the two values from **Settings → API** in your Supabase dashboard:
-
-```env
-EXPO_PUBLIC_SUPABASE_URL=https://your-project-ref.supabase.co
-EXPO_PUBLIC_SUPABASE_ANON_KEY=your-anon-key
-```
-
-The anon key is meant to be public. Every table is protected by Row Level Security, so a user can only read and write their own rows. Never put the `service_role` key in this file.
-
-### 4. Run it
+### 2. Run it
 
 ```bash
 npx expo start
 ```
 
-Press `a` for Android, `i` for iOS, or `w` for web.
+Press `a` for Android, `i` for iOS, or `w` for web. No accounts, keys, or database to set up: everything is stored on the device and the app is usable straight away.
 
-### 5. Build an APK
+### 3. Build an APK
 
 ```bash
 npx eas-cli@latest build --platform android --profile preview
@@ -129,25 +100,23 @@ Native changes — app icon, name, package, new native modules — still need a 
 
 ## Data model
 
-Four tables, all keyed to `auth.uid()` through Row Level Security.
+Four collections, stored as one JSON blob on the device under the AsyncStorage key `finku-data-v1`.
 
 ```
 categories                transactions
 ├─ id            text pk  ├─ id           text pk
-├─ user_id       uuid     ├─ user_id      uuid
-├─ name          text     ├─ category_id  text → categories.id (set null)
-├─ color         text     ├─ amount       numeric(12,2)
+├─ name          text     ├─ category_id  text → categories.id (nulled when the category is deleted)
+├─ color         text     ├─ amount       number
 ├─ emoji         text     ├─ description  text
 └─ created_at    tstz     ├─ type         'income' | 'expense'
                           ├─ is_debt      boolean
 budgets                   ├─ spent_at     tstz
 ├─ id            text pk  └─ created_at   tstz
-├─ user_id       uuid
-├─ category_id   text     savings_goals
-├─ name          text     ├─ id              uuid pk → auth.users.id
-├─ monthly_limit numeric  ├─ monthly_income  numeric   (uang jajan bulan ini)
-└─ created_at    tstz     ├─ daily_limit     numeric   (jajan harian)
-                          ├─ monthly_goal    numeric
+├─ category_id   text
+├─ name          text     goal (one record)
+├─ monthly_limit numeric  ├─ monthly_income  number   (uang jajan bulan ini)
+└─ created_at    tstz     ├─ daily_limit     number   (jajan harian)
+                          ├─ monthly_goal    number
                           ├─ created_at      tstz
                           └─ updated_at      tstz
 ```
@@ -163,7 +132,7 @@ Debt lives on the transaction, not the category, so one food purchase can be a d
 | Sisa bulan ini | (`monthly_income` + income this month) − expenses this month |
 | Total hutang | sum of transactions where `is_debt` is true |
 
-Transaction queries are capped at the 50 most recent rows, so every total above is based on that window rather than the full history.
+Every total above is computed over the full on-device history.
 
 ## Project structure
 
@@ -171,19 +140,17 @@ Transaction queries are capped at the 50 most recent rows, so every total above 
 .
 ├── mobile/                      Expo app
 │   ├── app/
-│   │   ├── _layout.tsx          Providers: query client, theme, auth
-│   │   ├── (auth)/              login, signup
+│   │   ├── _layout.tsx          Providers: store, theme
 │   │   └── (app)/               index (beranda), add, categories, insights
 │   ├── src/
-│   │   ├── db/                  Supabase client and generated types
-│   │   ├── hooks/               useAuth, useApp, useTheme, useOffline
-│   │   └── lib/                 currency format, date helpers, query client
+│   │   ├── db/                  Row types
+│   │   ├── hooks/               useStore, useTheme
+│   │   ├── providers/           StoreProvider (AsyncStorage), ThemeProvider
+│   │   └── lib/                 currency format, date helpers, id
 │   ├── assets/                  icons, splash, favicon
 │   ├── app.json                 Expo config: name, icons, updates, runtime version
 │   └── eas.json                 Build profiles (all APK)
-├── supabase/
-│   ├── migrations/              Schema history, source of truth
-│   └── _combined_cloud_setup.sql  Everything in one paste-able script
+├── supabase/                    Legacy cloud schema, no longer used by the app
 └── docs/
     └── FEATURES.md              Feature reference with accessibility labels
 ```

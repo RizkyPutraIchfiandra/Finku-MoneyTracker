@@ -9,13 +9,10 @@ import {
   Platform,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { useApp } from '@/src/hooks';
+import { useStore } from '@/src/hooks';
 import { router } from 'expo-router';
-import { newId } from '@/src/lib/id';
 import { ArrowLeftIcon, Trash2Icon } from 'lucide-react-native';
 import { cssInterop } from 'nativewind';
-import type { Category } from '@/src/db/types';
 
 cssInterop(ArrowLeftIcon, { className: { target: 'style' } });
 cssInterop(Trash2Icon, { className: { target: 'style', nativeStyleToProp: { color: true } } });
@@ -24,51 +21,12 @@ const COLORS = ['#FF5DA2', '#FFC53D', '#4EA8FF', '#59D07C', '#9B8CFF', '#FF9E57'
 const EMOJIS = ['🍜', '🎮', '📚', '🚌', '💸', '☕', '🛍️', '🍕'];
 
 export default function CategoriesScreen() {
-  const { client } = useApp();
-  const queryClient = useQueryClient();
+  const { categories, addCategory, deleteCategory } = useStore();
 
   const [name, setName] = useState('');
   const [colorIdx, setColorIdx] = useState(0);
   const [emojiIdx, setEmojiIdx] = useState(0);
   const [err, setErr] = useState<string | null>(null);
-
-  const cats = useQuery({
-    queryKey: ['categories'],
-    queryFn: async () => {
-      const { data, error } = await client.from('categories').select('*').order('created_at', { ascending: true });
-      if (error) throw error;
-      return (data ?? []) as Category[];
-    },
-  });
-
-  const add = useMutation({
-    mutationFn: async () => {
-      const { error } = await client.from('categories').insert({
-        id: newId(),
-        name: name.trim(),
-        color: COLORS[colorIdx],
-        emoji: EMOJIS[emojiIdx],
-      });
-      if (error) throw error;
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['categories'] });
-      setName('');
-      setErr(null);
-    },
-    onError: (e: Error) => setErr(e.message),
-  });
-
-  const remove = useMutation({
-    mutationFn: async (id: string) => {
-      const { error } = await client.from('categories').delete().eq('id', id);
-      if (error) throw error;
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['categories'] });
-      queryClient.invalidateQueries({ queryKey: ['transactions'] });
-    },
-  });
 
   const submit = () => {
     setErr(null);
@@ -76,7 +34,12 @@ export default function CategoriesScreen() {
       setErr('Give your category a name.');
       return;
     }
-    add.mutate();
+    addCategory({
+      name: name.trim(),
+      color: COLORS[colorIdx],
+      emoji: EMOJIS[emojiIdx],
+    });
+    setName('');
   };
 
   return (
@@ -155,7 +118,6 @@ export default function CategoriesScreen() {
 
               <Pressable
                 onPress={submit}
-                disabled={add.isPending}
                 accessibilityLabel="Add category"
                 className="mt-4 bg-primary border-2 border-border rounded-md h-14 items-center justify-center active:scale-[0.98]"
                 style={{ shadowColor: '#000', shadowOffset: { width: 4, height: 4 }, shadowOpacity: 1, shadowRadius: 0, elevation: 4 }}
@@ -169,7 +131,7 @@ export default function CategoriesScreen() {
           <View className="px-5 mt-6">
             <Text className="text-xl font-bold text-foreground">Your categories</Text>
             <View className="mt-3 gap-3">
-              {(cats.data ?? []).map((c) => (
+              {categories.map((c) => (
                 <View
                   key={c.id}
                   className="flex-row items-center bg-card border-2 border-border rounded-md px-4 py-3"
@@ -185,7 +147,7 @@ export default function CategoriesScreen() {
                     {c.name}
                   </Text>
                   <Pressable
-                    onPress={() => remove.mutate(c.id)}
+                    onPress={() => deleteCategory(c.id)}
                     accessibilityLabel={`Delete ${c.name}`}
                     className="w-11 h-11 bg-card border-2 border-border rounded-md items-center justify-center active:scale-[0.97]"
                   >

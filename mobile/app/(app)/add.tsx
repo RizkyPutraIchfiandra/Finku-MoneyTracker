@@ -7,16 +7,12 @@ import {
   Pressable,
   KeyboardAvoidingView,
   Platform,
-  ActivityIndicator,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { useApp } from '@/src/hooks';
+import { useStore } from '@/src/hooks';
 import { router } from 'expo-router';
-import { newId } from '@/src/lib/id';
 import { ArrowLeftIcon, TrendingUpIcon, TrendingDownIcon } from 'lucide-react-native';
 import { cssInterop } from 'nativewind';
-import type { Category } from '@/src/db/types';
 
 cssInterop(ArrowLeftIcon, { className: { target: 'style' } });
 cssInterop(TrendingUpIcon, { className: { target: 'style', nativeStyleToProp: { color: true } } });
@@ -25,8 +21,7 @@ cssInterop(TrendingDownIcon, { className: { target: 'style', nativeStyleToProp: 
 const CATEGORY_COLORS = ['#FF5DA2', '#FFC53D', '#4EA8FF', '#59D07C', '#9B8CFF', '#FF9E57'];
 
 export default function AddScreen() {
-  const { client } = useApp();
-  const queryClient = useQueryClient();
+  const { categories, addTransaction } = useStore();
 
   const [amount, setAmount] = useState('');
   const [description, setDescription] = useState('');
@@ -34,37 +29,10 @@ export default function AddScreen() {
   const [categoryId, setCategoryId] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
 
-  const cats = useQuery({
-    queryKey: ['categories'],
-    queryFn: async () => {
-      const { data, error } = await client.from('categories').select('*');
-      if (error) throw error;
-      return (data ?? []) as Category[];
-    },
-  });
-
   const numericAmount = useMemo(() => {
     const digits = amount.replace(/[^\d]/g, '');
     return digits ? Number(digits) : 0;
   }, [amount]);
-
-  const create = useMutation({
-    mutationFn: async () => {
-      const { error } = await client.from('transactions').insert({
-        id: newId(),
-        amount: numericAmount,
-        description: description.trim(),
-        type,
-        category_id: type === 'expense' ? categoryId : null,
-      });
-      if (error) throw error;
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['transactions'] });
-      router.back();
-    },
-    onError: (e: Error) => setErr(e.message),
-  });
 
   const submit = () => {
     setErr(null);
@@ -80,7 +48,13 @@ export default function AddScreen() {
       setErr('Pick a category.');
       return;
     }
-    create.mutate();
+    addTransaction({
+      amount: numericAmount,
+      description: description.trim(),
+      type,
+      category_id: type === 'expense' ? categoryId : null,
+    });
+    router.back();
   };
 
   const formatAmountInput = (raw: string) => {
@@ -176,7 +150,7 @@ export default function AddScreen() {
                 Category
               </Text>
               <View className="flex-row flex-wrap gap-2">
-                {(cats.data ?? []).map((c, i) => {
+                {categories.map((c, i) => {
                   const active = categoryId === c.id;
                   const color = c.color || CATEGORY_COLORS[i % CATEGORY_COLORS.length];
                   return (
@@ -213,16 +187,11 @@ export default function AddScreen() {
           <View className="px-5 mt-6">
             <Pressable
               onPress={submit}
-              disabled={create.isPending}
               accessibilityLabel="Save it"
               className="bg-primary border-2 border-border rounded-md h-14 items-center justify-center active:scale-[0.98]"
               style={{ shadowColor: '#000', shadowOffset: { width: 5, height: 5 }, shadowOpacity: 1, shadowRadius: 0, elevation: 5 }}
             >
-              {create.isPending ? (
-                <ActivityIndicator color="#121212" />
-              ) : (
-                <Text className="font-bold text-primary-foreground text-lg">Save it 💾</Text>
-              )}
+              <Text className="font-bold text-primary-foreground text-lg">Save it 💾</Text>
             </Pressable>
           </View>
         </ScrollView>

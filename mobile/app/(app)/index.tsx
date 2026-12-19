@@ -5,16 +5,14 @@ import {
   TextInput,
   ScrollView,
   Pressable,
-  RefreshControl,
   ActivityIndicator,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { useApp, useAuth, useTheme } from '@/src/hooks';
+import { useStore } from '@/src/hooks';
 import { router } from 'expo-router';
-import { PlusIcon, Settings2Icon, TrendingUpIcon, TrendingDownIcon, AlertTriangleIcon, ChartBarIcon, WalletIcon, CoinsIcon, CheckIcon, Trash2Icon, LogOutIcon } from 'lucide-react-native';
+import { PlusIcon, Settings2Icon, TrendingUpIcon, TrendingDownIcon, AlertTriangleIcon, ChartBarIcon, WalletIcon, CoinsIcon, CheckIcon, Trash2Icon } from 'lucide-react-native';
 import { cssInterop } from 'nativewind';
-import type { Transaction, Category, Budget, SavingsGoal } from '@/src/db/types';
+import type { Category, Transaction } from '@/src/db/types';
 import { formatIDR, formatIDRShort } from '@/src/lib/format';
 import { dayKey, dayLabel } from '@/src/lib/dates';
 
@@ -28,7 +26,6 @@ cssInterop(WalletIcon, { className: { target: 'style', nativeStyleToProp: { colo
 cssInterop(CoinsIcon, { className: { target: 'style', nativeStyleToProp: { color: true } } });
 cssInterop(CheckIcon, { className: { target: 'style', nativeStyleToProp: { color: true } } });
 cssInterop(Trash2Icon, { className: { target: 'style', nativeStyleToProp: { color: true } } });
-cssInterop(LogOutIcon, { className: { target: 'style', nativeStyleToProp: { color: true } } });
 
 /** Format a raw digit string as thousands-separated IDR, e.g. "1500000" -> "1.500.000". */
 function formatAmountInput(raw: string): string {
@@ -44,176 +41,98 @@ function parseAmount(text: string): number {
 }
 
 export default function DashboardScreen() {
-  const { client } = useApp();
-  const { isAuthenticated, user, session, signOut } = useAuth();
-  const { isDark } = useTheme();
-  const queryClient = useQueryClient();
-
-  const txns = useQuery({
-    queryKey: ['transactions'],
-    queryFn: async () => {
-      const { data, error } = await client
-        .from('transactions')
-        .select('*')
-        .order('spent_at', { ascending: false })
-        .limit(50);
-      if (error) throw error;
-      return (data ?? []) as Transaction[];
-    },
-  });
-
-  const cats = useQuery({
-    queryKey: ['categories'],
-    queryFn: async () => {
-      const { data, error } = await client.from('categories').select('*');
-      if (error) throw error;
-      return (data ?? []) as Category[];
-    },
-  });
-
-  const budgets = useQuery({
-    queryKey: ['budgets'],
-    queryFn: async () => {
-      const { data, error } = await client.from('budgets').select('*');
-      if (error) throw error;
-      return (data ?? []) as Budget[];
-    },
-  });
-
-  const goal = useQuery({
-    queryKey: ['savings_goals'],
-    queryFn: async () => {
-      const { data, error } = await client.from('savings_goals').select('*').limit(1);
-      if (error) throw error;
-      return ((data ?? [])[0] ?? null) as SavingsGoal | null;
-    },
-  });
+  const {
+    transactions,
+    categories,
+    budgets,
+    goal,
+    ready,
+    saveGoal,
+    deleteTransaction,
+    setDebt,
+  } = useStore();
 
   // Budget panel inputs. `null` = untouched, so the field shows the saved value
-  // until the user types. Avoids seeding state from an effect after the query resolves.
+  // until the user types. Avoids seeding state from an effect after load.
   const [incomeInput, setIncomeInput] = useState<string | null>(null);
   const [dailyInput, setDailyInput] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
-  const [saveErr, setSaveErr] = useState<string | null>(null);
   // null = semua kategori; otherwise a category id (or '__none__' for uncategorized).
   const [filterCat, setFilterCat] = useState<string | null>(null);
   // null = semua hari; otherwise a "yyyy-MM-dd" day key.
   const [filterDay, setFilterDay] = useState<string | null>(null);
 
   const incomeValue =
-    incomeInput ?? (goal.data?.monthly_income ? formatAmountInput(String(goal.data.monthly_income)) : '');
+    incomeInput ?? (goal?.monthly_income ? formatAmountInput(String(goal.monthly_income)) : '');
   const dailyValue =
-    dailyInput ?? (goal.data?.daily_limit ? formatAmountInput(String(goal.data.daily_limit)) : '');
+    dailyInput ?? (goal?.daily_limit ? formatAmountInput(String(goal.daily_limit)) : '');
 
-  const saveGoal = useMutation({
-    mutationFn: async () => {
-      const uid = user?.id ?? session?.user?.id;
-      if (!uid) throw new Error('You need to be logged in to save your budget.');
-      const { error } = await client.from('savings_goals').upsert(
-        {
-          id: uid,
-          monthly_income: parseAmount(incomeValue),
-          daily_limit: parseAmount(dailyValue),
-          monthly_goal: goal.data?.monthly_goal ?? 0,
-        },
-        { onConflict: 'id' },
-      );
-      if (error) throw error;
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['savings_goals'] });
-      setIncomeInput(null);
-      setDailyInput(null);
-      setSaved(true);
-      setSaveErr(null);
-      setTimeout(() => setSaved(false), 2000);
-    },
-    onError: (e: Error) => setSaveErr(e.message),
-  });
+  const saveBudget = () => {
+    saveGoal({
+      monthly_income: parseAmount(incomeValue),
+      daily_limit: parseAmount(dailyValue),
+    });
+    setIncomeInput(null);
+    setDailyInput(null);
+    setSaved(true);
+    setTimeout(() => setSaved(false), 2000);
+  };
 
-  // Delete a single transaction from the recent list.
-  const deleteTxn = useMutation({
-    mutationFn: async (id: string) => {
-      const { error } = await client.from('transactions').delete().eq('id', id);
-      if (error) throw error;
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['transactions'] });
-    },
-  });
-
-  // Toggle a transaction's debt flag in place.
-  const setDebt = useMutation({
-    mutationFn: async ({ id, value }: { id: string; value: boolean }) => {
-      const { error } = await client.from('transactions').update({ is_debt: value }).eq('id', id);
-      if (error) throw error;
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['transactions'] });
-    },
-  });
-
-  const monthlyBudget = goal.data?.monthly_income ?? 0;
-  const dailyBudget = goal.data?.daily_limit ?? 0;
+  const monthlyBudget = goal?.monthly_income ?? 0;
+  const dailyBudget = goal?.daily_limit ?? 0;
   const budgetSet = monthlyBudget > 0 || dailyBudget > 0;
 
   const balance = useMemo(() => {
-    const list = txns.data ?? [];
-    return list.reduce((sum, t) => sum + (t.type === 'income' ? t.amount : -t.amount), 0);
-  }, [txns.data]);
+    return transactions.reduce((sum, t) => sum + (t.type === 'income' ? t.amount : -t.amount), 0);
+  }, [transactions]);
 
   const spending = useMemo(() => {
-    const list = txns.data ?? [];
-    const income = list.filter((t) => t.type === 'income').reduce((s, t) => s + t.amount, 0);
-    const expense = list.filter((t) => t.type === 'expense').reduce((s, t) => s + t.amount, 0);
+    const income = transactions.filter((t) => t.type === 'income').reduce((s, t) => s + t.amount, 0);
+    const expense = transactions.filter((t) => t.type === 'expense').reduce((s, t) => s + t.amount, 0);
     return { income, expense };
-  }, [txns.data]);
+  }, [transactions]);
 
   // Budget alerts: a category where spending already exceeds its monthly limit
   const alerts = useMemo(() => {
-    const list = txns.data ?? [];
-    const b = budgets.data ?? [];
-    const c = cats.data ?? [];
-    return b
+    return budgets
       .map((budget) => {
-        const spent = list
+        const spent = transactions
           .filter((t) => t.type === 'expense' && t.category_id === budget.category_id)
           .reduce((s, t) => s + t.amount, 0);
-        const cat = c.find((x) => x.id === budget.category_id);
+        const cat = categories.find((x) => x.id === budget.category_id);
         return { budget, spent, cat };
       })
       .filter((x) => x.budget.monthly_limit > 0 && x.spent >= x.budget.monthly_limit);
-  }, [txns.data, budgets.data, cats.data]);
+  }, [transactions, budgets, categories]);
 
   const catMap = useMemo(() => {
     const m: Record<string, Category> = {};
-    (cats.data ?? []).forEach((c) => (m[c.id] = c));
+    categories.forEach((c) => (m[c.id] = c));
     return m;
-  }, [cats.data]);
+  }, [categories]);
 
   // Transactions filtered by the selected category chip (recent list).
   const filteredTxns = useMemo(() => {
-    const list = txns.data ?? [];
     const byCat = !filterCat
-      ? list
+      ? transactions
       : filterCat === '__none__'
-        ? list.filter((t) => !t.category_id)
-        : list.filter((t) => t.category_id === filterCat);
+        ? transactions.filter((t) => !t.category_id)
+        : transactions.filter((t) => t.category_id === filterCat);
     if (!filterDay) return byCat;
     return byCat.filter((t) => dayKey(t.spent_at) === filterDay);
-  }, [txns.data, filterCat, filterDay]);
+  }, [transactions, filterCat, filterDay]);
 
   // Distinct days that have transactions, newest first — powers the day filter.
   const dayOptions = useMemo(() => {
     const seen = new Map<string, string>();
-    for (const t of txns.data ?? []) {
+    for (const t of transactions) {
       const k = dayKey(t.spent_at);
       if (!seen.has(k)) seen.set(k, dayLabel(t.spent_at));
     }
     return [...seen.entries()]
       .sort((a, b) => (a[0] < b[0] ? 1 : -1))
       .map(([key, label]) => ({ key, label }));
-  }, [txns.data]);
+  }, [transactions]);
 
   // Filtered transactions grouped by calendar day (newest first) with a daily net.
   const groupedTxns = useMemo(() => {
@@ -248,36 +167,36 @@ export default function DashboardScreen() {
 
   const spentToday = useMemo(
     () =>
-      (txns.data ?? [])
+      transactions
         .filter((t) => t.type === 'expense' && new Date(t.spent_at) >= todayStart)
         .reduce((s, t) => s + t.amount, 0),
-    [txns.data, todayStart],
+    [transactions, todayStart],
   );
 
   const spentThisMonth = useMemo(
     () =>
-      (txns.data ?? [])
+      transactions
         .filter((t) => t.type === 'expense' && new Date(t.spent_at) >= monthStart)
         .reduce((s, t) => s + t.amount, 0),
-    [txns.data, monthStart],
+    [transactions, monthStart],
   );
 
   // Income logged this month tops up the monthly allowance, so uang masuk
   // (transfer, gaji part-time) langsung menambah sisa yang boleh dipakai.
   const incomeThisMonth = useMemo(
     () =>
-      (txns.data ?? [])
+      transactions
         .filter((t) => t.type === 'income' && new Date(t.spent_at) >= monthStart)
         .reduce((s, t) => s + t.amount, 0),
-    [txns.data, monthStart],
+    [transactions, monthStart],
   );
 
   // Debt list: transactions flagged `is_debt`, newest first.
   const debts = useMemo(() => {
-    return (txns.data ?? [])
+    return transactions
       .filter((t) => t.is_debt)
       .sort((a, b) => (a.spent_at < b.spent_at ? 1 : -1));
-  }, [txns.data]);
+  }, [transactions]);
 
   const debtTotal = useMemo(() => debts.reduce((s, t) => s + t.amount, 0), [debts]);
   const hasDebts = debts.length > 0;
@@ -286,42 +205,12 @@ export default function DashboardScreen() {
   const dailyLeft = dailyBudget > 0 ? dailyBudget - spentToday : 0;
   const monthlyLeft = budgetSet ? monthlyAllowance - spentThisMonth : 0;
 
-  const loading = txns.isLoading || cats.isLoading || budgets.isLoading || goal.isLoading;
-
-  if (!isAuthenticated) {
-    return (
-      <SafeAreaView edges={['top']} className="flex-1 bg-background items-center justify-center px-8">
-        <Text className="text-2xl font-bold text-foreground text-center">Log in to track your money 💸</Text>
-        <Text className="text-muted-foreground text-center mt-2">
-          Your transactions are private and safe with you.
-        </Text>
-        <Pressable
-          onPress={() => router.push('/(auth)/login')}
-          className="mt-6 bg-primary border-2 border-border rounded-md px-6 py-3.5 active:scale-[0.97]"
-          style={{ shadowColor: '#000', shadowOffset: { width: 4, height: 4 }, shadowOpacity: 1, shadowRadius: 0, elevation: 4 }}
-        >
-          <Text className="font-bold text-primary-foreground text-base">Login / Sign up</Text>
-        </Pressable>
-      </SafeAreaView>
-    );
-  }
+  const loading = !ready;
 
   return (
     <SafeAreaView edges={['top']} className="flex-1 bg-background">
       <ScrollView
         contentContainerStyle={{ paddingBottom: 120 }}
-        refreshControl={
-          <RefreshControl
-            refreshing={txns.isRefetching}
-            onRefresh={() => {
-              txns.refetch();
-              cats.refetch();
-              budgets.refetch();
-              goal.refetch();
-            }}
-            tintColor={isDark ? '#F5F5F5' : '#121212'}
-          />
-        }
         showsVerticalScrollIndicator={false}
       >
         {/* Header */}
@@ -350,15 +239,6 @@ export default function DashboardScreen() {
               accessibilityLabel="Manage categories"
             >
               <Settings2Icon className="text-foreground" size={22} />
-            </Pressable>
-            <Pressable
-              onPress={() => signOut.mutate()}
-              disabled={signOut.isPending}
-              className="w-11 h-11 bg-card border-2 border-border rounded-md items-center justify-center active:scale-[0.97]"
-              style={{ shadowColor: '#000', shadowOffset: { width: 3, height: 3 }, shadowOpacity: 1, shadowRadius: 0, elevation: 3 }}
-              accessibilityLabel="Log out"
-            >
-              <LogOutIcon className="text-foreground" size={22} />
             </Pressable>
           </View>
         </View>
@@ -406,23 +286,13 @@ export default function DashboardScreen() {
               />
             </View>
 
-            {saveErr && (
-              <Text className="text-destructive text-sm font-semibold mt-3">{saveErr}</Text>
-            )}
-
             <Pressable
-              onPress={() => {
-                setSaveErr(null);
-                saveGoal.mutate();
-              }}
-              disabled={saveGoal.isPending}
+              onPress={saveBudget}
               accessibilityLabel="Simpan budget"
               className="mt-4 bg-primary border-2 border-border rounded-md h-14 items-center justify-center active:scale-[0.98]"
               style={{ shadowColor: '#000', shadowOffset: { width: 4, height: 4 }, shadowOpacity: 1, shadowRadius: 0, elevation: 4 }}
             >
-              {saveGoal.isPending ? (
-                <ActivityIndicator color="#121212" />
-              ) : saved ? (
+              {saved ? (
                 <View className="flex-row items-center gap-2">
                   <CheckIcon className="text-primary-foreground" size={20} />
                   <Text className="font-bold text-primary-foreground text-base">Tersimpan</Text>
@@ -618,7 +488,7 @@ export default function DashboardScreen() {
           <Text className="text-xl font-bold text-foreground">Recent transactions</Text>
 
           {/* Filter per kategori */}
-          {(cats.data ?? []).length > 0 && (
+          {categories.length > 0 && (
             <ScrollView
               horizontal
               showsHorizontalScrollIndicator={false}
@@ -632,7 +502,7 @@ export default function DashboardScreen() {
               >
                 <Text className="font-bold text-foreground text-sm">Semua</Text>
               </Pressable>
-              {(cats.data ?? []).map((c) => {
+              {categories.map((c) => {
                 const active = filterCat === c.id;
                 return (
                   <Pressable
@@ -691,10 +561,7 @@ export default function DashboardScreen() {
             </ScrollView>
           )}
 
-          {txns.isError && (
-            <Text className="text-destructive text-sm mt-2">Couldn&apos;t load transactions. Pull to retry.</Text>
-          )}
-          {!txns.isLoading && (txns.data ?? []).length === 0 && (
+          {ready && transactions.length === 0 && (
             <View className="bg-card border-2 border-border rounded-md p-6 mt-3 items-center">
               <Text className="text-4xl">🪙</Text>
               <Text className="font-bold text-foreground mt-2">No transactions yet</Text>
@@ -703,7 +570,7 @@ export default function DashboardScreen() {
               </Text>
             </View>
           )}
-          {!txns.isLoading && (txns.data ?? []).length > 0 && filteredTxns.length === 0 && (
+          {ready && transactions.length > 0 && filteredTxns.length === 0 && (
             <View className="bg-card border-2 border-border rounded-md p-6 mt-3 items-center">
               <Text className="text-4xl">🔍</Text>
               <Text className="font-bold text-foreground mt-2">Belum ada transaksi</Text>
@@ -756,16 +623,14 @@ export default function DashboardScreen() {
                             {t.type === 'income' ? '+' : '-'}{formatIDR(t.amount)}
                           </Text>
                           <Pressable
-                            onPress={() => setDebt.mutate({ id: t.id, value: !t.is_debt })}
-                            disabled={setDebt.isPending}
+                            onPress={() => setDebt(t.id, !t.is_debt)}
                             accessibilityLabel={t.is_debt ? `Hapus hutang ${t.description}` : `Tandai hutang ${t.description}`}
                             className={`w-10 h-10 border-2 border-border rounded-md items-center justify-center active:scale-[0.97] ml-2 shrink-0 ${t.is_debt ? 'bg-secondary' : 'bg-card'}`}
                           >
                             <Text className="text-base">{t.is_debt ? '✓' : '💸'}</Text>
                           </Pressable>
                           <Pressable
-                            onPress={() => deleteTxn.mutate(t.id)}
-                            disabled={deleteTxn.isPending}
+                            onPress={() => deleteTransaction(t.id)}
                             accessibilityLabel={`Hapus ${t.description}`}
                             className="w-10 h-10 bg-card border-2 border-border rounded-md items-center justify-center active:scale-[0.97] ml-2 shrink-0"
                           >

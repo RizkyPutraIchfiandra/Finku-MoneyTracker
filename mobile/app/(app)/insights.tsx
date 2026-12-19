@@ -4,12 +4,10 @@ import {
   Text,
   ScrollView,
   Pressable,
-  RefreshControl,
   ActivityIndicator,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useQuery } from '@tanstack/react-query';
-import { useApp, useAuth, useTheme } from '@/src/hooks';
+import { useStore } from '@/src/hooks';
 import { router } from 'expo-router';
 import Svg, { Rect, G, Line, Text as SvgText } from 'react-native-svg';
 import {
@@ -19,7 +17,7 @@ import {
   PiggyBankIcon,
 } from 'lucide-react-native';
 import { cssInterop } from 'nativewind';
-import type { Transaction, Category, SavingsGoal } from '@/src/db/types';
+import type { Category } from '@/src/db/types';
 import { formatIDR, formatIDRShort } from '@/src/lib/format';
 
 cssInterop(ArrowLeftIcon, { className: { target: 'style' } });
@@ -76,57 +74,23 @@ function CategoryBarChart({ data }: { data: { label: string; value: number; colo
 }
 
 export default function InsightsScreen() {
-  const { client } = useApp();
-  const { isAuthenticated } = useAuth();
-  const { isDark } = useTheme();
-
-  const txns = useQuery({
-    queryKey: ['transactions'],
-    queryFn: async () => {
-      const { data, error } = await client
-        .from('transactions')
-        .select('*')
-        .order('spent_at', { ascending: false })
-        .limit(50);
-      if (error) throw error;
-      return (data ?? []) as Transaction[];
-    },
-  });
-
-  const cats = useQuery({
-    queryKey: ['categories'],
-    queryFn: async () => {
-      const { data, error } = await client.from('categories').select('*');
-      if (error) throw error;
-      return (data ?? []) as Category[];
-    },
-  });
-
-  const goal = useQuery({
-    queryKey: ['savings_goals'],
-    queryFn: async () => {
-      const { data, error } = await client.from('savings_goals').select('*').limit(1);
-      if (error) throw error;
-      return ((data ?? [])[0] ?? null) as SavingsGoal | null;
-    },
-  });
+  const { transactions, categories, goal, ready } = useStore();
 
   const catMap = useMemo(() => {
     const m: Record<string, Category> = {};
-    (cats.data ?? []).forEach((c) => (m[c.id] = c));
+    categories.forEach((c) => (m[c.id] = c));
     return m;
-  }, [cats.data]);
+  }, [categories]);
 
   const spending = useMemo(() => {
-    const list = txns.data ?? [];
-    const income = list.filter((t) => t.type === 'income').reduce((s, t) => s + t.amount, 0);
-    const expense = list.filter((t) => t.type === 'expense').reduce((s, t) => s + t.amount, 0);
+    const income = transactions.filter((t) => t.type === 'income').reduce((s, t) => s + t.amount, 0);
+    const expense = transactions.filter((t) => t.type === 'expense').reduce((s, t) => s + t.amount, 0);
     return { income, expense, net: income - expense };
-  }, [txns.data]);
+  }, [transactions]);
 
   const bars = useMemo(() => {
     const totals: Record<string, number> = {};
-    (txns.data ?? [])
+    transactions
       .filter((t) => t.type === 'expense' && t.category_id)
       .forEach((t) => {
         const id = t.category_id as string;
@@ -140,52 +104,26 @@ export default function InsightsScreen() {
       }))
       .sort((a, b) => b.value - a.value)
       .slice(0, 6);
-  }, [txns.data, catMap]);
+  }, [transactions, catMap]);
 
-  // Daily limit: the value set on Beranda (savings_goals.daily_limit).
-  const dailyLimit = useMemo(() => Math.max(0, goal.data?.daily_limit ?? 0), [goal.data]);
+  // Daily limit: the value set on Beranda (goal.daily_limit).
+  const dailyLimit = useMemo(() => Math.max(0, goal?.daily_limit ?? 0), [goal]);
 
   const todaySpent = useMemo(() => {
     const start = new Date();
     start.setHours(0, 0, 0, 0);
-    return (txns.data ?? [])
+    return transactions
       .filter((t) => t.type === 'expense' && new Date(t.spent_at) >= start)
       .reduce((s, t) => s + t.amount, 0);
-  }, [txns.data]);
+  }, [transactions]);
 
-  const loading = txns.isLoading || cats.isLoading || goal.isLoading;
-
-  if (!isAuthenticated) {
-    return (
-      <SafeAreaView edges={['top']} className="flex-1 bg-background items-center justify-center px-8">
-        <Text className="text-2xl font-bold text-foreground text-center">Log in to see insights 📊</Text>
-        <Pressable
-          onPress={() => router.push('/(auth)/login')}
-          className="mt-6 bg-primary border-2 border-border rounded-md px-6 py-3.5 active:scale-[0.97]"
-          style={{ shadowColor: '#000', shadowOffset: { width: 4, height: 4 }, shadowOpacity: 1, shadowRadius: 0, elevation: 4 }}
-        >
-          <Text className="font-bold text-primary-foreground text-base">Login / Sign up</Text>
-        </Pressable>
-      </SafeAreaView>
-    );
-  }
+  const loading = !ready;
 
   return (
     <SafeAreaView edges={['top']} className="flex-1 bg-background">
       <ScrollView
         contentContainerStyle={{ paddingBottom: 40 }}
         showsVerticalScrollIndicator={false}
-        refreshControl={
-          <RefreshControl
-            refreshing={txns.isRefetching}
-            onRefresh={() => {
-              txns.refetch();
-              cats.refetch();
-              goal.refetch();
-            }}
-            tintColor={isDark ? '#F5F5F5' : '#121212'}
-          />
-        }
       >
         {/* Header */}
         <View className="px-5 pt-4 flex-row items-center gap-3">
@@ -261,8 +199,8 @@ export default function InsightsScreen() {
             className="bg-card border-2 border-border rounded-md p-4 mt-3"
             style={{ shadowColor: '#000', shadowOffset: { width: 3, height: 3 }, shadowOpacity: 1, shadowRadius: 0, elevation: 3 }}
           >
-            <Row k="Monthly income" v={formatIDR(goal.data?.monthly_income ?? 0)} />
-            <Row k="Monthly goal" v={formatIDR(goal.data?.monthly_goal ?? 0)} />
+            <Row k="Monthly income" v={formatIDR(goal?.monthly_income ?? 0)} />
+            <Row k="Monthly goal" v={formatIDR(goal?.monthly_goal ?? 0)} />
             <Row k="Left this month" v={formatIDR(spending.net)} />
             <Row k="Income logged" v={formatIDR(spending.income)} />
             <Row k="Expense logged" v={formatIDR(spending.expense)} />
