@@ -21,9 +21,9 @@ Set your monthly allowance and daily limit, log what you spend, and see exactly 
 
 <br />
 
-### [⬇ Download APK](https://github.com/RizkyPutraIchfiandra/finku/releases/latest/download/finku-1.0.0.apk)
+### [⬇ Download APK](https://github.com/RizkyPutraIchfiandra/Finku-MoneyTracker/releases/latest/download/finku-1.1.0.apk)
 
-Android 7+, 108 MB. Nggak butuh Expo Go.
+Android 7+, no Expo Go needed. No account required.
 
 </div>
 
